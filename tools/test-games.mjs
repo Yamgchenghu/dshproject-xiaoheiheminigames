@@ -462,5 +462,28 @@ section('切水果：道具果');
     'lives=' + gm.view().lives);
 }
 
+
+/* ---------------------------------------------------------------- */
+/* BGM 文件：游戏声明了 bgm 就必须有对应 mp3                          */
+/* ---------------------------------------------------------------- */
+/* 【为什么工具版也要查这个】public/bgm 一度整个目录都不存在，
+ *   而 settings.js 里「背景音乐」开关一打开就 playBgm(GAMES[0].bgm)，
+ *   也就是 liushui —— 进设置页就请求一个 404。
+ *   游戏版有 test-bgm.mjs 守着，工具版没有，这个洞一直没人发现。
+ */
+section('BGM 文件');
+{
+  const fsMod = await import('node:fs');
+  const pathMod = await import('node:path');
+  const urlMod = await import('node:url');
+  const root = pathMod.resolve(pathMod.dirname(urlMod.fileURLToPath(import.meta.url)), '..');
+  const idx = fsMod.readFileSync(pathMod.join(root, 'src', 'games', 'index.js'), 'utf8');
+  const refs = [...idx.matchAll(/bgm:\s*'([a-z0-9]+)'/g)].map((m) => m[1]);
+  ok('游戏表里确实声明了 bgm', refs.length > 0, '找到 ' + refs.length + ' 个');
+  for (const ref of refs) {
+    const f = pathMod.join(root, 'public', 'bgm', ref + '.mp3');
+    ok('bgm "' + ref + '" 有对应 mp3', fsMod.existsSync(f));
+  }
+}
 console.log('\n' + (fail === 0 ? '全部通过' : '有失败') + '：' + pass + ' 通过 / ' + fail + ' 失败');
 process.exit(fail ? 1 : 0);
