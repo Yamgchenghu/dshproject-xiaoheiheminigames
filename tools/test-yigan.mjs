@@ -117,10 +117,16 @@ section('移植防护：API / 联机代码不能回来');
   const banned = [
     'httpPost', 'httpGet', 'callLLM', 'askModel', 'parseModelChoice',
     'stateForModel', 'simulateShotInSandbox', 'askModelWithSandbox',
-    'modelAngleCandidate', 'aiThinkRounds', 'testApiConnection',
+    'modelAngleCandidate', 'testApiConnection',
     'fetchAvailableModels', 'populateProviders', 'PROVIDERS',
     'peerjs', 'PeerJS', 'new Peer(', 'LAN_HOST', 'webLan',
   ];
+  // 【aiThinkRounds / aiSandboxPerShot 是例外】1.4.x 里它们属于 API 链路，
+  //   1.5.2 把沙箱推演开放给玩家后，同一个函数也算玩家每回合能试打几次。
+  //   我们移植的是玩家侧用法，所以函数名保留；真正的 API 链路仍然在上面被禁。
+  ok('玩家沙箱已移植', src.includes('function enterPlayerSandbox'));
+  ok('沙箱配额函数在', src.includes('function aiThinkRounds'));
+  ok('沙箱已接入 endShot', src.includes('G.playerSandboxActive'));
   for (const sym of banned) {
     ok('不含 ' + sym, !src.includes(sym));
   }

@@ -39,6 +39,12 @@
     <div class="hint-bar" id="hintBar">拖动桌面瞄准 · 右侧球杆下滑击球</div>
     <div class="hand-hint" id="handHint">拖动白球，放到合适的位置</div>
 
+    <!-- 【玩家沙箱】1.5.2 新增。放在 hint 下面、球杆区上面，
+         是因为它属于「击球前的一次推演」，位置贴着提示条最自然；
+         用 absolute 而不是 fixed —— 小程序里 .app 整体旋转过，
+         fixed 不会跟着转，会跑到屏幕外。 -->
+    <button class="sandbox-fab" id="sandboxBtn" hidden>进入沙箱</button>
+
     <div class="cue-dock" id="cueDock" aria-label="球杆控制">
       <div class="dock-top">
         <span>微调</span>

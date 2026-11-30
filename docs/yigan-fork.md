@@ -135,7 +135,7 @@ window.__yiganOnOver({ mode, winner, difficulty, shots, ballsTotal, players, ove
 
 | 概念 | 例子 | 含义 | 写在哪 |
 | --- | --- | --- | --- |
-| **对标 APK 版本** | `1.4.53.1` | 台球模块逐行核对过的**上游 Android 包**版本 | `game.js` 的 `APP_VERSION`（只取前三段 `1.4.53`） |
+| **对标 APK 版本** | `1.5.2` | 台球模块逐行核对过的**上游 Android 包**版本 | `game.js` 的 `APP_VERSION` |
 | **小程序版本** | `1.5.0` | 提交给小黑盒审核的**小程序包**版本 | `package.games.json` 的 `version` |
 
 【为什么必须分开】上游是 Android 应用，它的版本号（四段式 `1.4.53.1`）
@@ -146,33 +146,65 @@ window.__yiganOnOver({ mode, winner, difficulty, shots, ballsTotal, players, ove
 
 所以：**`APP_VERSION` 只在「重新核对上游代码」时才变**，
   `package.games.json` 的 `version` 按小程序自己的节奏走。
-  这次的 `1.5.0` 是后者——台球模块的对标 APK 版本仍然是 `1.4.53.1`，没有变。
+  这次的 `1.5.0` 是后者；对标 APK 版本后来升到了 `1.5.2`（见下一节）。
 
 ### 版本号规则
 
 包版本（`package.games.json` 的 `version`）由小程序自己定，与对标 APK 版本解耦。
 
-- `game.js` 的 `APP_VERSION` 取对标 APK 版本的前三段（`1.4.53.1` -> `1.4.53`），
+- `game.js` 的 `APP_VERSION` 就是上游的版本号（`1.5.2`），
   它是「这份代码核对到哪一版」的记号，只在重新核对上游时更新；
 - `tools/check-yigan-fork.mjs` 会核对 `APP_VERSION` 与文档记录的对标版本是否一致。
 
-### 1.4.53 的对标依据
+### 1.5.2 的对标依据
 
-上游 1.4.47 → 1.4.53 全部是 ADB 签名相关（`AdbUsbHost.java`、`build.sh`、
-`AndroidManifest.xml`），对 `web/game.js` 的改动只有两处：
+上游 1.4.53 → 1.5.2 跨了三个正式版，对 `web/game.js` 的改动分成三类：
 
-| 版本 | `web/game.js` 的改动 |
+| 版本 | 改了什么 | 我们怎么处理 |
+| --- | --- | --- |
+| 1.4.53 → 1.5.0 | 协议号 `1.5.0`，拒绝 `1.4.*` 客户端 | 联机专用，**不移植** |
+| 1.5.1 | 玩家沙箱雏形（实际击球 / 换色） | **移植** |
+| 1.5.2 | 玩家沙箱完整版 + C++ 自定义算法座位 + 联机沙箱配置 | 沙箱**移植**，其余**不移植** |
+
+1.5.2 新增的符号共 155 处 `sandbox` 引用，去掉联机分支后落在单机上的只有九个函数：
+
+```
+playerSandboxUsedFor / playerSandboxShotUsedFor   配额查询
+aiThinkRounds / aiSandboxPerShot                  每回合、每杆上限
+updateSandboxButton                               按钮文案与可用态
+sandboxResultSummary                              一杆结果的一句话摘要
+enterPlayerSandbox / finishPlayerSandboxShot      进出沙箱、结算
+restorePlayerSandbox / cancelPlayerSandbox        还原（自动 / 手动）
+```
+
+**物理和规则一行没动。** 我们核对过 1.4.51.2 → 1.5.2 的 diff，
+`PHYS`（摩擦、库边弹性、球弹性、进袋、约束）、`stepBalls`、碰撞、
+`endShot` 的判定分支全部原样——沙箱是「在既有引擎上多开一局」，
+不涉及任何物理参数，所以移植它不会改变球的走向。
+
+### 1.5.2 里我们**没有**移植的部分
+
+| 功能 | 为什么不移植 |
 | --- | --- |
-| 1.4.47–1.4.50 | `adbConnectBtn` 防连点（按钮 disabled 2.5s） |
-| 1.4.51 | `LAN_NET_VERSION` 改成 `'1.4.51'` |
-| 1.4.52–1.4.53 | 只有 `APP_VERSION` 常量本身 |
+| C++ 自定义算法（`customAlgoLoaded`） | 依赖 `window.Android.installCustomAlgo` / `customAlgoChoose` 这套 Android 原生桥，小程序里没有 `window.Android` |
+| 联机沙箱配置（`LAN.sandboxPerTurn` 等） | 联机整块已删，没有房主可配 |
+| `LAN_NET_VERSION = '1.5.2'` | 协议号只对联机有意义 |
 
-**单机逻辑从 1.4.25 起就没有再变过。** 所以对标 1.4.53 是安全的：
-我们移植的物理、规则、AI 全部与上游一致。
+`aiThinkRounds` / `aiSandboxPerShot` 这两个名字在 1.4.x 里属于 API 链路
+（`askModelWithSandbox` 用它算模型能推演几次）。1.5.2 把沙箱开放给玩家后，
+同一个函数也算「玩家每回合能试打几次」。我们保留函数名、移植玩家侧用法，
+而 `askModelWithSandbox` / `callLLM` / `askModel` 那条链路仍然整块删除——
+`tools/check-yigan-fork.mjs` 里两边都有断言守着。
 
-> 上游 1.4.53 之后又提交了一个 `APP_VERSION` 回退到 1.4.51 的版本，
-> 这是上游自己在调 ADB 实验分支，不影响单机代码。
-> README 里写的 `v1.4.55` 是**计划中的下一个正式 Release**，当时还不存在。
+### 沙箱在小程序版里的适配
+
+上游是独立网页，沙箱按钮用 `position:fixed` 贴在右下角。小程序版**不能这么做**：
+`.app` 整体 `rotate(90deg)` 横屏，`fixed` 不跟着父容器转，按钮会跑到屏幕外。
+所以改成 `position:absolute` + `right/bottom`，挂在 `.stage` 里，跟着一起转。
+
+同理 `SANDBOX_TINT` 的桌面染色：和回放的 `REPLAY_TINT` 共用一个渲染分支，
+沙箱优先（`SANDBOX_TINT || REPLAY_TINT`），这样试打时桌面会变成另一种颜色，
+玩家一眼能看出「这不是真局面」。
 
 ### 六种玩法必须齐
 

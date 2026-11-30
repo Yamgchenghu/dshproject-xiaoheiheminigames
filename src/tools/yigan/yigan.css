@@ -65,6 +65,21 @@
   padding:7px 14px;border-radius:99px;background:rgba(12,34,25,.92);border:1px solid rgba(227,193,115,.45);
   color:var(--gold);font-size:11px;display:none;z-index:5;box-shadow:0 8px 24px rgba(0,0,0,.35);
 }.yg-root .hand-hint.show{display:block;animation:pulse 1.8s ease-in-out infinite}
+/* 【玩家沙箱按钮】贴着提示条右侧，和 hint-bar 同一层。
+   注意用 absolute：小程序里 .app 整体 rotate(90deg)，fixed 不跟着转会跑到屏幕外。
+   z-index 取 6，高于 hint-bar(3) 和 hand-hint(5)，但低于球杆区，
+   这样它永远不会挡住击球手势。 */
+.yg-root .sandbox-fab{
+  position:absolute;right:10px;bottom:26px;z-index:6;
+  height:26px;padding:0 10px;border-radius:7px;
+  border:1px solid rgba(227,193,115,.4);background:rgba(12,34,25,.9);
+  color:var(--gold);font-size:10px;letter-spacing:.03em;
+  display:flex;align-items:center;justify-content:center;
+  box-shadow:0 6px 18px rgba(0,0,0,.35);transition:.18s;
+}
+.yg-root .sandbox-fab:active{background:rgba(227,193,115,.18)}
+.yg-root .sandbox-fab:disabled{opacity:.45;color:rgba(200,214,205,.7);border-color:var(--line2)}
+.yg-root .sandbox-fab[hidden]{display:none}
 @keyframes pulse{0%,100%{opacity:.75}50%{opacity:1}}/* ---------- panel ---------- */.yg-root .panel{
   width:clamp(190px,23.5vw,252px);height:100%;flex:0 0 auto;
   display:flex;flex-direction:column;gap:7px;padding:8px 10px 8px 12px;

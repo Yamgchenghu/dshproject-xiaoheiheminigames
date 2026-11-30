@@ -59,11 +59,28 @@ const html = read(htmlPath) || '';
 const API_SYMBOLS = [
   'httpPost', 'httpGet', 'callLLM', 'askModel', 'parseModelChoice',
   'stateForModel', 'simulateShotInSandbox', 'askModelWithSandbox',
-  'modelAngleCandidate', 'aiThinkRounds', 'testApiConnection',
   'fetchAvailableModels', 'populateProviders', 'renderModelOptions',
   'renderModelChips', 'providerDefaults', 'getAiProfile',
   'saveActiveAiProfile', 'deleteAiProfile', 'translateReplayText',
 ];
+
+/* 【为什么 aiThinkRounds / aiSandboxPerShot 不要求删除】
+ * 它们在 1.4.x 里属于 API 链路（askModelWithSandbox 用它算模型推演次数）。
+ * 1.5.2 把「沙箱推演」开放给了玩家——同一个函数现在也算玩家每回合能试打几次。
+ * 我们移植的是玩家侧用法，函数名保留；真正的 API 链路（askModelWithSandbox、
+ * callLLM、askModel）整块删掉了，上面那几条断言继续守着。 */
+check('沙箱函数已移植：aiThinkRounds', game.includes('function aiThinkRounds'),
+  '1.5.2 的玩家沙箱需要它算每回合配额；丢了按钮会显示 0/0');
+check('沙箱函数已移植：enterPlayerSandbox', game.includes('function enterPlayerSandbox'),
+  '玩家沙箱入口，丢了按钮点了没反应');
+check('沙箱函数已移植：finishPlayerSandboxShot', game.includes('function finishPlayerSandboxShot'),
+  '沙箱结算，丢了试打后不会返回正式局');
+check('沙箱函数已移植：restorePlayerSandbox', game.includes('function restorePlayerSandbox'),
+  '沙箱还原，丢了 G 会永远停在克隆局上');
+check('沙箱状态变量在', game.includes('let PLAYER_SANDBOX = null'),
+  'PLAYER_SANDBOX / SANDBOX_TINT 是沙箱的运行时状态，丢了会报未定义');
+check('沙箱已接入 endShot', game.includes('if (G.playerSandboxActive) { finishPlayerSandboxShot(); return; }'),
+  'endShot 里少了这道拦截，沙箱那一杆会被当成正式击球结算');
 for (const sym of API_SYMBOLS) {
   check('API 已删除：' + sym, !game.includes(sym),
     '上游包体可能覆盖了 game.js，按 docs/yigan-fork.md 第二节重新裁剪');

@@ -93,6 +93,9 @@ const DEFAULT_SETTINGS = {
   aim: true,
   sound: true,
   developer: false,
+  /* 【沙箱默认开启】这是 1.5.2 的核心新功能，不藏起来。
+   * 关闭时 aiThinkRounds() 返回 0，按钮直接隐藏。 */
+  sandboxEnabled: true,
   seats: null,
 };
 
@@ -172,6 +175,15 @@ let REPLAY_THINK_BUSY = false;
 let REPLAY_THINK_RESERVE = 0;
 let REPLAY_GUIDE_ENABLED = true;
 let REPLAY_GUIDE = null;
+/* 【玩家沙箱】克隆当前局面让玩家试打一杆，5 秒后自动还原。
+ *   状态变量与上游 1.5.2 同名同义：
+ *     PLAYER_SANDBOX 保存「正式局」的引用与本次配额，G 在沙箱期间指向克隆局；
+ *     SANDBOX_TINT 是沙箱期间桌面的染色，和回放的 REPLAY_TINT 并列，
+ *       渲染时二选一（沙箱优先），让玩家一眼看出「这不是真局面」。
+ */
+let SANDBOX_TINT = null;
+let SANDBOX_COLOR_INDEX = 0;
+let PLAYER_SANDBOX = null;
 const SANDBOX_TINTS = [
   { name: '蓝', color: '#2f74d0' },
   { name: '橙', color: '#e08a2e' },
@@ -484,6 +496,13 @@ function newGame(opts = {}) {
     aiLevel: { 0: seats[0].difficulty || S.difficulty, 1: seats[1].difficulty || S.difficulty },
     aiThinkLimit: AI_THINK_OVERRIDE,
     aiSandboxUsed: [0, 0],
+    /* 【玩家沙箱配额】和 aiSandboxUsed（AI 自己的推演次数）分开记，
+     * 两者语义不同：一个是玩家点按钮试打，一个是 AI 内部推演。 */
+    playerSandboxUsed: [0, 0],
+    playerSandboxShotUsed: [0, 0],
+    /* 每杆沙箱上限覆盖：null = 用全局设置（默认 3）。
+     * 上游用它在联机房里按房主配置下发，小程序版只留单机，仍保留这个口子。 */
+    aiShotThinkLimit: null,
     _hintKey: null,
     _hint: null,
   };
@@ -675,6 +694,7 @@ function updateHUD() {
   renderAiBadge();
   updateCueDock();
   updateDevUI();
+  updateSandboxButton();
 }
 
 function renderLog() {
@@ -1218,6 +1238,168 @@ function playerFoul(shooter, reason, count) {
   vibrate(16);
 }
 
+/* ============================================================
+   玩家沙箱（上游 1.5.2 新增）
+
+   【为什么值得移植】台球最难的判断是「这一杆打出去会怎样」——薄厚、走位、
+   犯规风险全靠脑内模拟。沙箱让玩家先试打一杆看结果，然后原样还原，
+   再决定真打不打。它不改规则、不改物理，只是多给一次「推演」。
+
+   【为什么是克隆整个 G】试打必须用真实的物理和规则跑，才叫推演。
+   把 G 深拷贝一份、让沙箱期间 G 指向克隆，打完再指回去——
+   这样物理、规则、AI 判定全都不用改一行，天然一致。
+
+   【配额】每回合 5 次、每杆 3 次（上游默认）。用掉就记账在正式局的
+   playerSandboxUsed / playerSandboxShotUsed 上，取消沙箱会退回一次，
+   打完（playerSandboxDone）则不退——因为结果已经给你看过了。
+   ============================================================ */
+
+function playerSandboxUsedFor(p = G ? G.current : 0) {
+  return Array.isArray(G && G.playerSandboxUsed) ? (G.playerSandboxUsed[p] || 0) : 0;
+}
+
+function playerSandboxShotUsedFor(p = G ? G.current : 0) {
+  return Array.isArray(G && G.playerSandboxShotUsed) ? (G.playerSandboxShotUsed[p] || 0) : 0;
+}
+
+/* 每回合可用次数。上游这里还有 LAN 分支，小程序版没有联机，只留单机。 */
+function aiThinkRounds() {
+  if (!G) return 0;
+  if (G.aiThinkLimit !== null && Number.isFinite(G.aiThinkLimit)) {
+    return clamp(Math.floor(G.aiThinkLimit), 0, 10);
+  }
+  if (S.sandboxEnabled === false) return 0;
+  return 5;
+}
+
+/* 每杆可用次数。同上，去掉 LAN 分支。 */
+function aiSandboxPerShot() {
+  if (!G) return 0;
+  if (G.aiShotThinkLimit !== null && Number.isFinite(G.aiShotThinkLimit)) {
+    return clamp(Math.floor(G.aiShotThinkLimit), 0, 10);
+  }
+  return 3;
+}
+
+function updateSandboxButton() {
+  const btn = $('#sandboxBtn');
+  if (!btn) return;
+  if (PLAYER_SANDBOX) {
+    btn.hidden = false;
+    btn.disabled = !!G.playerSandboxDone;
+    btn.textContent = G.playerSandboxDone ? '沙箱结果 · 即将返回' : '取消沙箱';
+    return;
+  }
+  if (!G || SB || REPLAY_ACTIVE || G.phase !== 'aim' || G.ballInHand || !isHumanTurn() || G.aiThinking) {
+    btn.hidden = true; return;
+  }
+  const turn = aiThinkRounds();
+  const shot = aiSandboxPerShot();
+  const used = playerSandboxUsedFor();
+  const shotUsed = playerSandboxShotUsedFor();
+  if (turn <= 0 || shot <= 0) { btn.hidden = true; return; }
+  btn.hidden = false;
+  btn.disabled = used >= turn || shotUsed >= shot;
+  btn.textContent = btn.disabled ? '沙箱已用完' : `进入沙箱 ${Math.max(0, turn - used)}/${turn}`;
+}
+
+function sandboxResultSummary(first, potted, cuePotted, foul, foulReason, scores) {
+  const parts = [];
+  parts.push(`首碰 ${first ? (first.num || first.type) : '未碰球'}`);
+  parts.push(`进球 ${(potted || []).map((b) => b.num || b.type).join('、') || '无'}`);
+  if (cuePotted) parts.push('白球落袋');
+  if (foul) parts.push(`犯规 ${foulReason || ''}`);
+  parts.push(`比分 ${(scores || []).join(' : ')}`);
+  return parts.join(' · ');
+}
+
+function enterPlayerSandbox() {
+  if (PLAYER_SANDBOX) { cancelPlayerSandbox(); return; }
+  if (!G || SB || G.phase !== 'aim' || G.ballInHand || !isHumanTurn() || G.aiThinking) return;
+  const turn = aiThinkRounds();
+  const shot = aiSandboxPerShot();
+  const used = playerSandboxUsedFor();
+  const shotUsed = playerSandboxShotUsedFor();
+  if (used >= turn) { showToast('本回合沙箱次数已用完', true); return; }
+  if (shotUsed >= shot) { showToast('本杆沙箱次数已用完', true); return; }
+  const real = G;
+  let clone;
+  try { clone = JSON.parse(JSON.stringify(G)); } catch (e) { showToast('沙箱复制失败：' + e.message, true); return; }
+  real.playerSandboxUsed[real.current] = used + 1;
+  real.playerSandboxShotUsed[real.current] = shotUsed + 1;
+  /* 小程序版没有联机，G.net 本来就是 null；这里保留赋值是为了和上游一致，
+   * 万一以后加了联机也不会漏。 */
+  clone.net = null;
+  clone.playerSandboxActive = true;
+  clone.playerSandboxDone = false;
+  clone.aiThinking = false;
+  clone.phase = 'aim';
+  PLAYER_SANDBOX = { real, used: used + 1, shotUsed: shotUsed + 1, turn, shot, angle: clone.aimAngle, power: clone.power, timer: null };
+  G = clone;
+  SANDBOX_TINT = SANDBOX_TINTS[(SANDBOX_COLOR_INDEX++) % SANDBOX_TINTS.length].color;
+  tableCache = null;
+  showBanner('沙箱模式', '只允许 1 杆，打完 5 秒自动返回', 'good', 5000);
+  updateHUD();
+}
+
+function finishPlayerSandboxShot() {
+  if (!PLAYER_SANDBOX || G.playerSandboxDone) return;
+  G.playerSandboxDone = true;
+  const first = G.playerSandboxFirst || G.firstContact;
+  const potted = [...(G.playerSandboxPotted || G.pottedThisShot || [])];
+  const cuePotted = potted.some((b) => b.id === 0);
+  const foul = !!G.lastFoul;
+  const scores = G.players.map((p) => p.score);
+  const summary = sandboxResultSummary(first, potted, cuePotted, foul, G.lastFoul, scores);
+  replayRecordSandbox({
+    call: PLAYER_SANDBOX.used, used: PLAYER_SANDBOX.used, limit: PLAYER_SANDBOX.turn,
+    shotUsed: PLAYER_SANDBOX.shotUsed, shotLimit: PLAYER_SANDBOX.shot,
+    player: true, source: 'player',
+    shot: { angleDeg: Math.round(PLAYER_SANDBOX.angle * 1800 / Math.PI) / 10, power: Math.round(PLAYER_SANDBOX.power * 100) },
+    result: {
+      first: first ? { num: first.num, type: first.type } : null,
+      potted: potted.map((b) => ({ id: b.id, num: b.num, type: b.type })),
+      cuePotted, foul, foulReason: G.lastFoul || '', scores,
+      nextPlayer: G.current, ballInHand: !!G.ballInHand, frames: [],
+    },
+  });
+  showBanner('沙箱结果', summary, foul ? 'bad' : '', 5000);
+  updateHUD();
+  clearTimeout(PLAYER_SANDBOX.timer);
+  PLAYER_SANDBOX.timer = setTimeout(restorePlayerSandbox, 5000);
+}
+
+function restorePlayerSandbox() {
+  if (!PLAYER_SANDBOX) return;
+  const s = PLAYER_SANDBOX;
+  clearTimeout(s.timer);
+  G = s.real;
+  G.playerSandboxActive = false;
+  G.playerSandboxDone = false;
+  SANDBOX_TINT = null;
+  PLAYER_SANDBOX = null;
+  tableCache = null;
+  updateHUD();
+  showToast('已返回正式球局');
+}
+
+function cancelPlayerSandbox() {
+  if (!PLAYER_SANDBOX) return;
+  const s = PLAYER_SANDBOX;
+  if (!G.playerSandboxDone) {
+    s.real.playerSandboxUsed[s.real.current] = Math.max(0, playerSandboxUsedFor() - 1);
+    s.real.playerSandboxShotUsed[s.real.current] = Math.max(0, playerSandboxShotUsedFor() - 1);
+  }
+  G = s.real;
+  G.playerSandboxActive = false;
+  G.playerSandboxDone = false;
+  SANDBOX_TINT = null;
+  PLAYER_SANDBOX = null;
+  tableCache = null;
+  updateHUD();
+  showToast('已取消沙箱');
+}
+
 function endShot({ continueTurn = false, foul = false, ballInHand = false, banner = '', sub = '', pottedOwn = 0 }) {
   if (!G || G.phase === 'over') return;
   const shooter = G.current;
@@ -1246,6 +1428,10 @@ function endShot({ continueTurn = false, foul = false, ballInHand = false, banne
   }
   if (banner) showBanner(banner, sub, foul ? 'bad' : '');
   updateHUD();
+  /* 【沙箱必须先于一切后续处理】沙箱那一杆打完后，局面属于「推演」，
+   * 不能进入 AI 回合、不能结算、不能改正式局。所以在这里拦一道，
+   * 把结果汇总给玩家，然后等 5 秒自动还原。 */
+  if (G.playerSandboxActive) { finishPlayerSandboxShot(); return; }
   if (G.phase === 'over') return;
   maybeAi();
 }
@@ -1452,6 +1638,9 @@ function prepareCueForHand() {
 
 function endGame(winner, reason) {
   if (!G) return;
+  /* 沙箱里打出「结束局面」时不能真的结束正式局——那等于一次试打就把比赛判负。
+   * 拦下来走沙箱结算，正式局原样还原。 */
+  if (G.playerSandboxActive) { finishPlayerSandboxShot(); return; }
   G.phase = 'over';
   G.winner = winner;
   G.overReason = reason || '';
@@ -2610,13 +2799,14 @@ function render(now) {
     ctx.translate(shakeX, shakeY);
     if (!tableCache || tableCache.mode !== G.mode) buildTableCache();
     if (tableCache) ctx.drawImage(tableCache.canvas, 0, 0, WORLD.w, WORLD.h);
-    if (REPLAY_ACTIVE && REPLAY_TINT) {
+    if ((REPLAY_ACTIVE && REPLAY_TINT) || (!REPLAY_ACTIVE && SANDBOX_TINT)) {
+      const tintColor = SANDBOX_TINT || REPLAY_TINT;
       ctx.save();
       ctx.globalAlpha = 0.30;
-      ctx.fillStyle = REPLAY_TINT;
+      ctx.fillStyle = tintColor;
       ctx.fillRect(TABLE.x, TABLE.y, TABLE.w, TABLE.h);
       ctx.globalAlpha = 0.95;
-      ctx.strokeStyle = REPLAY_TINT;
+      ctx.strokeStyle = tintColor;
       ctx.lineWidth = 3;
       ctx.strokeRect(TABLE.x - 2, TABLE.y - 2, TABLE.w + 4, TABLE.h + 4);
       ctx.restore();
@@ -3620,7 +3810,7 @@ function bindReplay() {
    开发者终端 $shell / #root
    仅游戏内控制台，不涉及 Android 系统权限。
    ============================================================ */
-const APP_VERSION = '1.4.53';
+const APP_VERSION = '1.5.2';
 const ROOT_TOTP_SECRET = 'W7C2KZRUDJR5WZ7ZAO6O57OUIAQWJYCS';
 const ROOT_TOTP_PERIOD = 100; // seconds
 const ROOT_UNLOCK_MS = 30 * 60 * 1000;
@@ -4932,6 +5122,10 @@ function bindEvents() {
     if (b) switchSettingsTab(b.dataset.tab);
   });
   $('#saveSettings').addEventListener('click', saveSettingsAndStart);
+
+  // 玩家沙箱（1.5.2）：点一下进克隆局试打，再点一下取消
+  const sandboxBtn = $('#sandboxBtn');
+  if (sandboxBtn) sandboxBtn.addEventListener('click', enterPlayerSandbox);
 
 
   // over
