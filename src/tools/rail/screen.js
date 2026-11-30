@@ -16,7 +16,7 @@ import { h } from '../../core/util.js';
 import { toast } from '../../ui/toast.js';
 import { openGlobalSettings } from '../../ui/global.js';
 import { renderTicket, DESIGN_W, DESIGN_H } from './render.js';
-import { FIELDS, DEFAULTS, parseDataTxt, buildDataTxt, loadLocal, saveLocal } from './data.js';
+import { FIELDS, DEFAULTS, parseDataTxt, buildDataTxt, loadLocal, saveLocal, loadTicket } from './data.js';
 import { exportText, importText } from '../../sdk/files.js';
 import { saveCanvasPng } from './io.js';
 import './rail.css';
@@ -56,7 +56,7 @@ const GROUPS = [
 ];
 
 export async function openRailScreen({ onExit }) {
-  const state = Object.assign({}, DEFAULTS, loadLocal() || {});
+  const state = Object.assign({}, DEFAULTS, (await loadTicket()) || {});
 
   const header = h('div', { class: 'tool-header' }, [
     h('button', { class: 'hud-back', onclick: () => exit() }, '‹'),

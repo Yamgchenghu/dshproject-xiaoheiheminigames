@@ -1,0 +1,486 @@
+/* 随机点名系统 —— 复刻原版 pygame 的视觉语言。
+   
+   【风格铁律】原版是纯色平涂 + 硬描边，没有圆角、没有阴影、没有渐变、
+   没有半透明模糊。任何一处加了这些，就不是那个味道了。
+   
+   【配色】直接取自原版 draw_main() 里的 RGB 常量，一个不差。
+   背景与抽取区按用户要求改成黄 / 橙，其余保持原样。 */
+
+:root {
+  /* 用户指定的主色 */
+  --bg: #ffe23c;          /* 背景：黄 */
+  --roll: #ffa93c;        /* 抽取区：橙 */
+  --roll-edge: #e07b12;
+
+  /* 原版 draw_main 常量 */
+  --sel: #f0b482;         /* 选中班级底 (240,180,130) */
+  --sel-edge: #c87d37;    /* 选中班级边 (200,125,55) */
+  --cmp: #32bdd2;         /* 对照班级底 (50,189,210) */
+  --cmp-edge: #0a66ff;    /* 对照班级边 (10,102,255) */
+  --norm: #f0bef0;        /* 普通班级底 (240,190,240) */
+  --norm-edge: #c8147d;   /* 普通班级边 (200,20,125) */
+  --warn: #ffbe3d;        /* 按钮底 (255,190,61) */
+  --warn-edge: #e6e675;   /* 按钮边 (230,230,117) */
+  --dead: #cdcdcd;        /* 失效底 (205,205,205) */
+  --dead-edge: #789696;   /* 失效边 (120,150,150) */
+
+  --ink: #000;
+  --paper: #fff;
+}
+
+.roll-root, .roll-root * {
+  box-sizing: border-box;
+  border-radius: 0 !important;
+  box-shadow: none !important;
+  backdrop-filter: none !important;
+  text-shadow: none !important;
+}
+
+.roll-root { height: 100%; }
+
+.roll-root {
+  margin: 0;
+  font-family: "PingFang SC", "Microsoft YaHei", "Noto Sans SC", system-ui, sans-serif;
+  font-weight: 600;
+  color: var(--ink);
+  background: var(--bg);
+  min-height: 100%;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.roll-root .rc-shell {
+  max-width: 1180px;
+  margin: 0 auto;
+  padding: 14px 16px 8px;
+  display: flex;
+  flex-direction: column;
+  min-height: 100vh;
+  gap: 10px;
+}
+
+/* ---------- 顶栏 ---------- */
+.topbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+.brand { display: flex; align-items: center; gap: 9px; }
+.brand-mark { font-size: 24px; line-height: 1; }
+.brand h1 { margin: 0; font-size: 20px; letter-spacing: 1px; }
+.brand p { margin: 1px 0 0; font-size: 11px; color: #6b5a00; }
+.topbar-right { display: flex; align-items: center; gap: 10px; }
+.meta { font-size: 12px; color: #6b5a00; }
+
+/* ---------- 布局 ---------- */
+.layout {
+  display: grid;
+  grid-template-columns: 250px 1fr;
+  gap: 12px;
+  align-items: start;
+}
+
+/* 面板：白底 + 3px 黑框，没有任何装饰 */
+.panel {
+  background: var(--paper);
+  border: 3px solid #000;
+  display: flex;
+  flex-direction: column;
+}
+
+.panel-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 7px 10px;
+  border-bottom: 3px solid #000;
+}
+.panel-head h2 { margin: 0; font-size: 14px; }
+.panel-foot { padding: 8px; border-top: 3px solid #000; }
+
+/* ---------- 班级列表 ---------- */
+.class-list {
+  list-style: none;
+  margin: 0;
+  padding: 8px;
+  overflow-y: auto;
+  max-height: 44vh;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+/* 原版每个班级是 300x90 的方块，粉底深粉边 */
+.class-item {
+  border: 3px solid var(--norm-edge);
+  background: var(--norm);
+  padding: 9px 10px;
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-height: 46px;
+}
+.class-item .cname { font-size: 14px; }
+.class-item .ccount { font-size: 11px; }
+
+.class-item.sel { background: var(--sel); border-color: var(--sel-edge); }
+.class-item.cmp { background: var(--cmp); border-color: var(--cmp-edge); }
+
+/* ---------- 抽取区 ---------- */
+.stage { padding: 10px; gap: 10px; }
+
+.roll-box {
+  height: 258px;
+  background: var(--roll);
+  border: 3px solid var(--roll-edge);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  overflow: hidden;
+  user-select: none;
+}
+
+/* 【几何照抄原版】
+   原版：窗口 y=43..295（高 252），名字画在 random_y-20 / -165 / -310，
+   行距 145，字号 66。为了让 1px 都对应上，这里用 CSS 变量把
+   「行高 145」和「中间行的基准位置」写死，滚动只改 translateY。 */
+.roll-window {
+  position: relative;
+  width: 100%;
+  height: 252px;
+  overflow: hidden;
+}
+
+.roll-track {
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 0;
+  will-change: transform;
+}
+
+/* 每行固定 145 高，字号 66，居中——与原版 num=1 的字号一致 */
+.roll-line {
+  position: absolute;
+  left: 0;
+  right: 0;
+  height: 145px;
+  /* 行高等于字号的 1.15 倍，文字在 145 高的格子里垂直居中。
+     直接用 line-height:145px 会让字撑满整格，与上下行贴在一起。 */
+  line-height: 76px;
+  padding-top: 34px;
+  text-align: center;
+  font-size: 66px;
+  font-weight: 800;
+  letter-spacing: 2px;
+  color: #000;
+  white-space: nowrap;
+  overflow: hidden;
+}
+
+/* 三行共用同一个 top 基准（82），行距 145 由 JS 的 translateY 拉开。
+   原版：窗口顶 y=43，中间行画在 random_y-165；random_y 静止 290，
+   故中间行落在窗口内 290-165-43 = 82 处。 */
+.roll-line { top: 82px; }
+.stage-foot { display: flex; flex-direction: column; gap: 8px; }
+.mode-row, .toggle-row { display: flex; gap: 8px; flex-wrap: wrap; }
+
+.btn {
+  font-family: inherit;
+  font-weight: 700;
+  font-size: 13px;
+  padding: 9px 14px;
+  border: 3px solid var(--dead-edge);
+  background: var(--dead);
+  color: var(--ink);
+  cursor: pointer;
+}
+.btn:active { transform: translate(1px, 1px); }
+
+.btn-warn { background: var(--warn); border-color: var(--warn-edge); }
+.btn-mini { padding: 5px 10px; font-size: 12px; border-width: 2px; }
+.btn-mini.wide { width: 100%; }
+
+.btn-mode { flex: 1; }
+.btn-mode.on { background: var(--warn); border-color: var(--warn-edge); }
+
+.compare-chip {
+  font-family: inherit;
+  font-weight: 700;
+  font-size: 12px;
+  padding: 9px 12px;
+  border: 3px solid var(--dead-edge);
+  background: var(--dead);
+  color: var(--ink);
+  cursor: pointer;
+}
+.compare-chip.on { background: var(--cmp); border-color: var(--cmp-edge); }
+
+.chip {
+  font-family: inherit;
+  font-weight: 700;
+  font-size: 12px;
+  padding: 7px 14px;
+  border: 3px solid var(--dead-edge);
+  background: var(--dead);
+  color: var(--ink);
+  cursor: pointer;
+}
+.chip.on { background: var(--warn); border-color: var(--warn-edge); }
+
+/* ---------- 底栏提示 ---------- */
+.hintbar {
+  display: flex;
+  gap: 14px;
+  flex-wrap: wrap;
+  font-size: 11px;
+  color: #6b5a00;
+  padding: 2px 2px 4px;
+}
+.roll-root kbd {
+  display: inline-block;
+  padding: 1px 5px;
+  background: var(--paper);
+  border: 2px solid #000;
+  font-family: inherit;
+  font-size: 10px;
+}
+
+/* ---------- 浮层 ---------- */
+.overlay {
+  position: fixed;
+  inset: 0;
+  background: rgba(0, 0, 0, 0.42);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 16px;
+  z-index: 50;
+}
+.overlay[hidden] { display: none; }
+
+.overlay-card {
+  background: var(--paper);
+  border: 3px solid #000;
+  width: min(720px, 100%);
+  max-height: 88vh;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+.overlay-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 10px 14px;
+  border-bottom: 3px solid #000;
+}
+.overlay-head h2 { margin: 0; font-size: 16px; }
+.overlay-body { padding: 12px 14px 16px; overflow-y: auto; }
+
+.setting-rows { display: flex; flex-direction: column; gap: 7px; }
+
+.srow {
+  display: grid;
+  grid-template-columns: 130px 1fr;
+  gap: 10px;
+  align-items: center;
+  padding: 8px 10px;
+  border: 3px solid #3c3c3c;
+  background: #e8e8e8;
+  cursor: pointer;
+}
+.srow.on { background: var(--warn); }
+.srow .slabel { font-size: 12px; color: #555; }
+.srow .svalue { font-size: 13px; }
+
+.sub-title { font-size: 13px; margin: 14px 0 7px; color: #555; }
+
+.roster-table { width: 100%; border-collapse: collapse; font-size: 12px; }
+.roster-table td { padding: 4px 6px; border-bottom: 1px solid #ccc; }
+.roster-table td:first-child { width: 26px; color: #777; }
+.roster-table td:last-child { text-align: right; color: #777; }
+.roster-table tr.cur td { font-weight: 800; }
+
+.setop-line { font-size: 12px; color: var(--cmp-edge); margin: 9px 0 0; }
+
+.dev-tip { font-size: 12px; color: #666; margin: 0 0 7px; }
+.dev-log {
+  background: #111;
+  color: #8f8;
+  font-family: ui-monospace, Consolas, monospace;
+  font-size: 12px;
+  padding: 9px;
+  border: 3px solid #000;
+  height: 240px;
+  overflow-y: auto;
+  margin: 0 0 7px;
+  white-space: pre-wrap;
+  word-break: break-all;
+}
+.dev-input {
+  width: 100%;
+  font-family: ui-monospace, Consolas, monospace;
+  font-size: 13px;
+  padding: 8px 10px;
+  border: 3px solid #000;
+  background: #fff;
+}
+
+/* ---------- 隐藏热区 ---------- */
+#devZone { position: fixed; left: 0; top: 0; width: 32px; height: 32px; z-index: 60; }
+#langZone {
+  position: fixed; right: 8px; top: 6px; z-index: 60;
+  font-family: inherit; font-weight: 700; font-size: 11px;
+  padding: 3px 7px;
+  border: 2px solid #000;
+  background: var(--paper);
+  color: var(--ink);
+  cursor: pointer;
+}
+
+/* ---------- 提示 ---------- */
+.toasts {
+  position: fixed; left: 50%; bottom: 24px; transform: translateX(-50%);
+  display: flex; flex-direction: column; gap: 7px; align-items: center;
+  z-index: 90; pointer-events: none;
+}
+.toast {
+  background: #111;
+  color: #fff;
+  font-size: 13px;
+  padding: 8px 15px;
+  border: 2px solid #fff;
+}
+
+/* ---------- 底部工具栏 ---------- */
+.dock {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 7px 9px;
+  background: var(--paper);
+  border: 3px solid #000;
+  flex-wrap: wrap;
+  margin-top: auto;
+}
+.dock-btn {
+  font-family: inherit;
+  font-weight: 700;
+  font-size: 12px;
+  padding: 6px 12px;
+  border: 2px solid var(--dead-edge);
+  background: var(--dead);
+  color: var(--ink);
+  cursor: pointer;
+}
+.dock-btn:disabled { opacity: 0.55; cursor: default; }
+.dock-live { background: var(--warn); border-color: var(--warn-edge); }
+.dock-sep { flex: 1; }
+
+/* ---------- 小窗浮层 ---------- */
+.mini-win {
+  position: fixed;
+  right: 16px;
+  bottom: 70px;
+  width: 232px;
+  background: var(--paper);
+  border: 3px solid #000;
+  padding: 8px 10px 10px;
+  z-index: 80;
+}
+.mini-win[hidden] { display: none; }
+
+.mini-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-bottom: 6px;
+}
+.mini-title { flex: 1; font-size: 11px; color: #666; }
+.mini-x {
+  font-family: inherit;
+  border: 2px solid #000;
+  background: var(--paper);
+  color: var(--ink);
+  font-size: 11px;
+  cursor: pointer;
+  padding: 0 4px;
+  line-height: 1.5;
+}
+
+/* 小窗内部与右上抽取区同构：橙底 + 灰字上一个 + 大号当前名 */
+.mini-stage {
+  background: var(--roll);
+  border: 3px solid var(--roll-edge);
+  padding: 6px 5px 8px;
+  margin-bottom: 7px;
+  text-align: center;
+}
+.mini-ghost {
+  font-size: 12px;
+  color: rgba(0, 0, 0, 0.3);
+  height: 16px;
+  line-height: 16px;
+}
+.mini-name {
+  font-size: 26px;
+  font-weight: 800;
+  letter-spacing: 2px;
+  color: #000;
+  min-height: 34px;
+  line-height: 1.25;
+  word-break: break-all;
+}
+
+.mini-go {
+  width: 100%;
+  font-family: inherit;
+  font-weight: 800;
+  font-size: 13px;
+  padding: 8px;
+  border: 3px solid var(--warn-edge);
+  background: var(--warn);
+  color: var(--ink);
+  cursor: pointer;
+}
+
+body.mini .layout { opacity: 0.55; }
+body.mini .hintbar { opacity: 0.4; }
+
+/* ---------- 指定模式选人 ---------- */
+.pick-grid { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 6px; }
+.pick-chip {
+  font-family: inherit;
+  font-weight: 700;
+  font-size: 13px;
+  padding: 7px 13px;
+  border: 3px solid var(--dead-edge);
+  background: var(--dead);
+  color: var(--ink);
+  cursor: pointer;
+}
+.pick-chip:hover { background: var(--warn); border-color: var(--warn-edge); }
+
+/* ---------- 响应式 ---------- */
+@media (max-width: 760px) {
+  #app { padding: 10px 10px 6px; }
+  .layout { grid-template-columns: 1fr; }
+  .class-list { flex-direction: row; overflow-x: auto; overflow-y: hidden; max-height: 96px; }
+  .class-item { min-width: 116px; flex-direction: column; align-items: flex-start; gap: 1px; padding: 7px 9px; }
+  .class-item .cname { font-size: 13px; }
+  .class-item .ccount { font-size: 10px; }
+  .roll-box { height: 210px; min-height: 150px; max-height: 210px; }
+  .roll-window { height: 180px; }
+  .roll-line { height: 104px; line-height: 55px; padding-top: 24px; font-size: 48px; top: 59px; }
+  .roll-box { height: 186px; }
+  .mode-row .btn-mode { flex: 1 1 40%; }
+  .compare-chip { flex: 1 1 100%; text-align: center; }
+  .hintbar { display: none; }
+  #langZone { top: auto; bottom: 10px; right: 10px; }
+  .mini-win { right: 10px; bottom: 64px; width: calc(100% - 20px); max-width: 300px; }
+}

@@ -350,5 +350,45 @@ ok('serialize full 带模板', JSON.parse(serialize(TW, 'full', { voiceTemplate:
 ok('serialize json 不带模板', !('ttsTemplate' in (JSON.parse(serialize(TW, 'json', {}).text).settings || {})));
 ok('deserialize 全链路还原', deserialize(serialize(TW, 'full', { voiceTemplate: 'X{result}' }).text, mk, mkUid).settings.voiceTemplate === 'X{result}');
 
+
+/* ---------- 新增域：火车票根 1 个 / 随机点名 3 个 ---------- */
+
+/* 【为什么单独验这一段】这四个域是后加的，编号必须接在 save_43 之后，
+ * 而且彼此不能重叠——撞号会让两个功能互相覆盖存档，且症状极难查
+ * （写 A 把 B 冲掉，读 B 读到 A 的内容）。 */
+ok('rail 域存在', !!SCOPES.rail);
+ok('rail 1 个 value', SCOPES.rail && SCOPES.rail.count === 1);
+ok('rail 从 save_44 起', scopeKeys('rail')[0] === 'save_44');
+ok('rail 共 1 个 key', scopeKeys('rail').length === 1);
+
+ok('roll.roster 域存在', !!SCOPES['roll.roster']);
+ok('roll.roster 1 个 value', SCOPES['roll.roster'] && SCOPES['roll.roster'].count === 1);
+ok('roll.roster 从 save_45 起', scopeKeys('roll.roster')[0] === 'save_45');
+
+ok('roll.wheel 域存在', !!SCOPES['roll.wheel']);
+ok('roll.wheel 1 个 value', SCOPES['roll.wheel'] && SCOPES['roll.wheel'].count === 1);
+ok('roll.wheel 从 save_46 起', scopeKeys('roll.wheel')[0] === 'save_46');
+
+ok('roll.state 域存在', !!SCOPES['roll.state']);
+ok('roll.state 1 个 value', SCOPES['roll.state'] && SCOPES['roll.state'].count === 1);
+ok('roll.state 从 save_47 起', scopeKeys('roll.state')[0] === 'save_47');
+
+// 全局唯一性：把所有域的 key 摊平，不允许重复
+{
+  const seen = new Map();
+  const dups = [];
+  for (const name of Object.keys(SCOPES)) {
+    for (const k of scopeKeys(name)) {
+      if (seen.has(k)) dups.push(k + '（' + seen.get(k) + ' 与 ' + name + '）');
+      else seen.set(k, name);
+    }
+  }
+  ok('所有存档域 key 全局唯一', dups.length === 0, dups.join('; '));
+  ok('编号连续无空洞（1..47）', (() => {
+    for (let n = 1; n <= 47; n++) if (!seen.has('save_' + n)) return false;
+    return true;
+  })(), '缺 ' + Array.from({ length: 47 }, (_, i) => 'save_' + (i + 1)).filter((k) => !seen.has(k)).join(','));
+}
+
 console.log('\n' + (fail === 0 ? '全部通过' : '有失败') + '：' + pass + ' 通过 / ' + fail + ' 失败');
 process.exit(fail ? 1 : 0);

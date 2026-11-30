@@ -88,7 +88,16 @@ export function buildDataTxt(d) {
   return lines.join('\r\n');
 }
 
+/* ---------------- 存储 ---------------- */
+
+/* 【为什么有两个后端】小程序里 localStorage 是可用的，但它只活在这台设备上，
+ * 换手机、清缓存就没了。云存储（save_44）跟账号走，换设备也能拿回来。
+ * 所以：云存储是主，localStorage 是「离线/未登录时的兜底」。
+ * 写的时候两边都写（本地立即生效、云端异步同步）；
+ * 读的时候优先云，云没有再用本地。 */
+
 const STORE_KEY = 'rail_ticket_v1';
+
 export function loadLocal() {
   try {
     const raw = localStorage.getItem(STORE_KEY);
@@ -96,6 +105,44 @@ export function loadLocal() {
     return JSON.parse(raw);
   } catch { return null; }
 }
+
 export function saveLocal(d) {
   try { localStorage.setItem(STORE_KEY, JSON.stringify(d)); } catch {}
+  /* 【为什么这里不 await】saveLocal 被滑块、下拉、复选框直接调用，
+   * 那些地方都是同步路径，加 await 会把调用点全改成 async，
+   * 收益只是「更早知道写没写成」，不值得。
+   * 云端写入自己防抖、自己吞错，失败不影响本机使用。 */
+  scheduleCloudSave(d);
 }
+
+/* 【防抖】滑块拖动时 saveLocal 每帧都调，云存储每个 key 都是整值替换，
+ * 不合并会瞬间打满限流。合并到 700ms 一次，用户松手后不久就同步完。 */
+let cloudTimer = 0;
+let cloudPending = null;
+
+function scheduleCloudSave(d) {
+  cloudPending = d;
+  clearTimeout(cloudTimer);
+  cloudTimer = setTimeout(flushCloudSave, 700);
+}
+
+async function flushCloudSave() {
+  if (!cloudPending) return;
+  const d = cloudPending;
+  cloudPending = null;
+  try {
+    const { writeScope } = await import('../../core/save.js');
+    await writeScope('rail', { v: 1, d });
+  } catch { /* 云端写失败就只留本机 */ }
+}
+
+/** 读存档：云端优先，云端没有就回落到 localStorage。 */
+export async function loadTicket() {
+  try {
+    const { readScope } = await import('../../core/save.js');
+    const raw = await readScope('rail');
+    if (raw && raw.v === 1 && raw.d && typeof raw.d === 'object') return raw.d;
+  } catch { /* 云端读不到就往下走 */ }
+  return loadLocal();
+}
+

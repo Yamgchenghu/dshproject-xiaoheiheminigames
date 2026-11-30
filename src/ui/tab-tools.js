@@ -19,6 +19,7 @@ import { openShishanScreen } from './shishan-screen.js';
 import { openDonghaiScreen } from '../tools/donghai/screen.js';
 import { openWordGameScreen } from '../tools/danciji/screen.js';
 import { openRailScreen } from '../tools/rail/screen.js';
+import { openRollcallScreen } from '../tools/rollcall/screen.js';
 
 const EMOJI = {
   minesweeper: '💣', fruitninja: '🍉', g2048: '🔢', snake: '🐍', liushui: '💧',
@@ -99,6 +100,18 @@ export function renderToolsTab(state, rerender, opts = {}) {
     h('div', { style: { flex: '1', textAlign: 'left' } }, [
       h('h3', {}, '火车票根'),
       h('p', {}, '仿真实体票面 · 可导出图片 · 离线可用'),
+    ]),
+    h('div', { class: 'chev' }, '›'),
+  ]));
+  grid.appendChild(h('button', {
+    class: 'tool-card',
+    style: { '--hero-accent': '#7cc47f' },
+    onclick: () => openRollcallScreen({ onExit: () => rerender() }),
+  }, [
+    h('div', { class: 'tool-art', style: { background: '#7cc47f1f', borderColor: '#7cc47f44' } }, '🎲'),
+    h('div', { style: { flex: '1', textAlign: 'left' } }, [
+      h('h3', {}, '随机点名'),
+      h('p', {}, '避重 · 规避 · 指定 · 交集差集 · 名单可导入'),
     ]),
     h('div', { class: 'chev' }, '›'),
   ]));
